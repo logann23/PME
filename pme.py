@@ -31,6 +31,7 @@ PME_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(PME_DIR, "pme_config.json")
 HASH_LIST_FILE = os.path.join(PME_DIR, "PME_handshakes.txt")
 WORD_LIST_FILE = os.path.join(PME_DIR, "PME_wordlists.txt")
+SHOW_LIST_FILE = os.path.join(PME_DIR, "PME_show_handshakes.txt")
 HASH_MODE = "22000"
 ATTACK_MODE = "0"
 SAFE_FLAGS = "--induction-dir=disable --outfile-check-timer=0"
@@ -434,6 +435,29 @@ def build_hashcat_command():
     return True
 
 
+def show_cracked_passwords():
+    if not HASHCAT_EXE:
+        print(f"  {YELLOW}hashcat.exe path is not set. Use Hashcat -> Settings.{RESET}")
+        return False
+    if not os.path.isfile(HASHCAT_EXE):
+        print(f"  {YELLOW}hashcat.exe not found: {HASHCAT_EXE}{RESET}")
+        return False
+    hashes = files_in(WORK_DIR, {".hc22000"})
+    if not hashes:
+        print(f"  {YELLOW}No .hc22000 files found in {WORK_DIR or 'the work folder'}.{RESET}")
+        return False
+    write_lines(SHOW_LIST_FILE, hashes)
+    command = (f'for /f "usebackq delims=" %H in ({quote(SHOW_LIST_FILE)}) '
+               f'do @echo === %H === && {quote(HASHCAT_EXE)} -m {HASH_MODE} --show "%H"')
+    note = ("Runs in cmd.exe. Shows each handshake file, its network (ESSID), "
+            "and any cracked password from the potfile.")
+    potfile = os.path.join(os.path.dirname(HASHCAT_EXE), "hashcat.potfile")
+    if not os.path.isfile(potfile):
+        note += " No potfile found yet; cracked passwords appear after a successful run."
+    emit(command, note, cwd=os.path.dirname(HASHCAT_EXE))
+    return True
+
+
 def install_converter_on_pi():
     command = (f'ssh {PWN_TARGET} "if command -v hcxpcapngtool >/dev/null; '
                f'then echo hcxtools already installed; '
@@ -445,7 +469,8 @@ def hashcat_menu():
     while True:
         draw_menu("HASHCAT", [
             ("1", "Build", "Select handshakes and wordlists, then run a command"),
-            ("2", "Settings", "Change folders and the hashcat path"),
+            ("2", "Show cracked", "Show cracked passwords with their networks"),
+            ("3", "Settings", "Change folders and the hashcat path"),
             ("b", "Back", "Return to the main menu"),
         ])
         choice = ask("  Select: ").lower()
@@ -456,6 +481,10 @@ def hashcat_menu():
             pause_for_menu()
             continue
         if choice == "2":
+            show_cracked_passwords()
+            pause_for_menu()
+            continue
+        if choice == "3":
             settings_menu()
             continue
         print(f"  {YELLOW}Invalid selection.{RESET}")

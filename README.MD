@@ -25,6 +25,7 @@ Change them later with **Hashcat -> Settings**.
 ## Menus
 
 - **Hashcat -> Build**: pick `.hc22000` files (`1,3` or `a`), pick wordlists, optionally pick one `.rule` ruleset, then build one cmd.exe command.
+- **Hashcat -> Show cracked**: runs hashcat `--show` over every `.hc22000` file in the work folder, grouped by handshake file, showing the network (ESSID) and any cracked password from the potfile.
 - **Hashcat -> Settings**: change saved folders, hashcat path, and rules folder.
 - **Pwnagotchi -> SSH**: runs `ssh pi@10.0.0.2`.
 - **Pwnagotchi -> SCP -> handshakes**: copy a specific file or all files from `~/handshakes`; answer yes to convert each `.pcap`/`.pcapng`/`.cap` on the pi to its own `.hc22000`, keeping the original basename and replacing only the extension, copy them all here in one SCP transfer, then delete only `.hc22000` files on the pi. `Install tools` runs `apt-get install -y hcxtools` there.
