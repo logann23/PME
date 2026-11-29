@@ -25,11 +25,11 @@ Change them later with **Hashcat -> Settings**. Existing configs using one work 
 
 ## Menus
 
-- **Hashcat -> Build**: pick `.hc22000` files (`1,3` or `a`), pick wordlists, optionally pick one `.rule` ruleset, then build one cmd.exe command.
+- **Hashcat -> Build**: pick `.hc22000` files (`1,3` or `a`); handshakes whose hash lines are all already in the potfile are skipped, then pick wordlists, optionally pick one `.rule` ruleset, and build one cmd.exe command.
 - **Hashcat -> Show cracked**: runs hashcat `--show` over every `.hc22000` file in the handshakes folder, grouped by handshake file, showing the network (ESSID) and any cracked password from the potfile.
 - **Hashcat -> Settings**: change the handshakes folder, wordlists folder, system folder, hashcat path, and rules folder separately.
 - **Pwnagotchi -> SSH**: runs `ssh pi@10.12.194.1`.
-- **Pwnagotchi -> SCP -> handshakes**: copy a specific file or all files from `~/handshakes` directly into the handshakes folder; answer yes to convert each `.pcap`/`.pcapng`/`.cap` on the pi into its own `.hc22000` in `/tmp/pme_hc22000`, keeping the original basename and replacing only the extension, then copy from there and delete that temp folder on the pi so `~/handshakes` is never modified.
+- **Pwnagotchi -> SCP -> handshakes**: copy a specific file or all files from `~/handshakes` directly into the handshakes folder; answer yes to convert each `.pcap`/`.pcapng`/`.cap` on the pi into its own `.hc22000` in `/tmp/pme_hc22000`, keeping the original basename and replacing only the extension, then copy from there and delete that temp folder on the pi. Captures that fail to produce a non-empty `.hc22000` are deleted from `~/handshakes`; successful captures are left there.
  PME remembers existing same-name files and restores them after the copy so they stay unchanged.
  `Install tools` runs `apt-get install -y hcxtools` there.
 

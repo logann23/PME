@@ -442,6 +442,73 @@ def write_lines(path, lines):
     print(f"  {DIM}Wrote {path} ({len(lines)} lines){RESET}")
 
 
+def potfile_path():
+    return os.path.join(os.path.dirname(HASHCAT_EXE), "hashcat.potfile") if HASHCAT_EXE else ""
+
+
+def ensure_show_outfiles_writable():
+    if not HASHCAT_EXE:
+        return False
+    outfiles = os.path.join(os.path.dirname(HASHCAT_EXE), "show.outfiles")
+    try:
+        os.makedirs(outfiles, exist_ok=True)
+        os.chmod(outfiles, 0o777)
+        return True
+    except OSError:
+        return False
+
+
+def count_hash_lines(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as source:
+            return sum(1 for line in source if line.strip().startswith("WPA*"))
+    except OSError:
+        return 0
+
+
+def shown_crack_count(path):
+    if not HASHCAT_EXE or not os.path.isfile(HASHCAT_EXE):
+        return 0
+    ensure_show_outfiles_writable()
+    try:
+        result = subprocess.run(
+            [HASHCAT_EXE, "-m", HASH_MODE, "--show", path],
+            cwd=os.path.dirname(HASHCAT_EXE),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    count = 0
+    for line in result.stdout.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.lower().startswith(("hashcat", "info", "warning", "error")):
+            continue
+        if ":" in stripped:
+            count += 1
+    return count
+
+
+def filter_fully_cracked(hashes):
+    remaining = []
+    skipped = []
+    for path in hashes:
+        total = count_hash_lines(path)
+        shown = shown_crack_count(path) if total else 0
+        if total and shown >= total:
+            skipped.append(os.path.basename(path))
+        else:
+            remaining.append(path)
+    if skipped:
+        print(f"  {GREEN}Skipped {len(skipped)} already cracked handshake(s): "
+              f"{', '.join(skipped)}{RESET}")
+    if not remaining:
+        print(f"  {YELLOW}No uncracked handshakes left.{RESET}")
+    return remaining
+
+
 def build_hashcat_command():
     if not HASHCAT_EXE:
         print(f"  {YELLOW}hashcat.exe path is not set. Use Hashcat -> Settings.{RESET}")
@@ -451,6 +518,9 @@ def build_hashcat_command():
         return False
 
     hashes = pick_many(files_in(HANDSHAKES_DIR, {".hc22000"}), "handshake")
+    if not hashes:
+        return False
+    hashes = filter_fully_cracked(hashes)
     if not hashes:
         return False
     wordlists = pick_many(local_wordlists(), "wordlist")
@@ -489,11 +559,12 @@ def show_cracked_passwords():
         print(f"  {YELLOW}No .hc22000 files found in {HANDSHAKES_DIR or 'the handshakes folder'}.{RESET}")
         return False
     write_lines(SHOW_LIST_FILE, hashes)
+    ensure_show_outfiles_writable()
     command = (f'for /f "usebackq delims=" %H in ({quote(SHOW_LIST_FILE)}) '
                f'do @echo === %H === && {quote(HASHCAT_EXE)} -m {HASH_MODE} --show "%H"')
     note = ("Runs in cmd.exe. Shows each handshake file, its network (ESSID), "
             "and any cracked password from the potfile.")
-    potfile = os.path.join(os.path.dirname(HASHCAT_EXE), "hashcat.potfile")
+    potfile = potfile_path()
     if not os.path.isfile(potfile):
         note += " No potfile found yet; cracked passwords appear after a successful run."
     emit(command, note, cwd=os.path.dirname(HASHCAT_EXE))
@@ -539,15 +610,17 @@ def pi_convert_command(path=None):
                 f"tmp={PWN_CONVERT_DIR} && rm -rf \"\"$tmp\"\" && mkdir -p \"\"$tmp\"\" && "
                 f"f=\"\"{path}\"\" && [ -f \"\"$f\"\" ] && "
                 "out=\"\"$(basename \"\"$f\"\")\"\" && out=\"\"${out%.*}.hc22000\"\" && "
-                "hcxpcapngtool -o \"\"$tmp/$out\"\" \"\"$f\"\" && "
-                "test -f \"\"$tmp/$out\"\"")
+                "if hcxpcapngtool -o \"\"$tmp/$out\"\" \"\"$f\"\" && test -s \"\"$tmp/$out\"\"; "
+                "then :; else sudo rm -f -- \"\"$f\"\"; fi && "
+                "find \"\"$tmp\"\" -maxdepth 1 -type f -name '*.hc22000' -print -quit | grep -q .")
     return (f"cd {PWN_HANDSHAKES_DIR} && command -v hcxpcapngtool >/dev/null && "
             f"tmp={PWN_CONVERT_DIR} && rm -rf \"\"$tmp\"\" && mkdir -p \"\"$tmp\"\" && "
             "find . -type f "
             "\\( -iname '*.pcap' -o -iname '*.pcapng' -o -iname '*.cap' \\) "
             "-exec sh -c 'tmp=\"\"$1\"\"; shift; for f in \"\"$@\"\"; do "
             "out=\"\"$(basename \"\"$f\"\")\"\"; out=\"\"${out%.*}.hc22000\"\"; "
-            "hcxpcapngtool -o \"\"$tmp/$out\"\" \"\"$f\"\" || exit 1; done' "
+            "if hcxpcapngtool -o \"\"$tmp/$out\"\" \"\"$f\"\" && test -s \"\"$tmp/$out\"\"; "
+            "then :; else sudo rm -f -- \"\"$f\"\"; fi; done' "
             "sh \"\"$tmp\"\" {} + && "
             "find \"\"$tmp\"\" -maxdepth 1 -type f -name '*.hc22000' -print -quit | grep -q .")
 
@@ -639,10 +712,12 @@ def handshake_pull_menu():
             if choice == "1":
                 note = (f"Converts {path} on the pi into {PWN_CONVERT_DIR}, copies its .hc22000 "
                         f"to {HANDSHAKES_DIR}, then deletes that temp folder on the pi. "
+                        "If it does not convert, that capture is deleted. "
                         "PME keeps existing same-name files.")
             else:
                 note = (f"Converts each capture on the pi into {PWN_CONVERT_DIR}, copies them to "
                         f"{HANDSHAKES_DIR}, then deletes that temp folder on the pi. "
+                        "Captures that do not convert are deleted. "
                         "PME keeps existing same-name files.")
             command = (f'ssh {PWN_TARGET} "{convert_cmd}" && {transfer} && '
                        f'ssh {PWN_TARGET} "{cleanup_cmd}"')
