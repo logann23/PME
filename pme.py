@@ -36,8 +36,9 @@ HASH_MODE = "22000"
 ATTACK_MODE = "0"
 SAFE_FLAGS = "--induction-dir=disable --outfile-check-timer=0"
 SCP_FLAGS = "-r"
-PWN_TARGET = "pi@10.0.0.2"
+PWN_TARGET = "pi@10.12.194.1"
 PWN_HANDSHAKES_DIR = "~/handshakes"
+PWN_CONVERT_DIR = "/tmp/pme_hc22000"
 PWN_CONFIG_FILE = "/etc/pwnagotchi/config.toml"
 
 
@@ -92,7 +93,7 @@ def files_in(directory, extensions):
 
 
 def local_wordlists():
-    return [path for path in files_in(WORK_DIR, {".txt", ".dic"})
+    return [path for path in files_in(WORDLISTS_DIR, {".txt", ".dic"})
             if not os.path.basename(path).startswith("PME_")]
 
 
@@ -143,11 +144,13 @@ def run_command(command, cwd=None):
             print(f"  {YELLOW}Command exited with code {result.returncode}.{RESET}")
         else:
             print(f"  {GREEN}Command finished.{RESET}")
+        return result.returncode
     except OSError as error:
         print(f"  {RED}Could not run command: {error}{RESET}")
+        return 1
 
 
-def emit(command, note=None, cwd=None):
+def emit(command, note=None, cwd=None, after=None):
     print()
     rule(66)
     print(f"  {BOLD}{GREEN} COMMAND{RESET}  {DIM}(copied to clipboard){RESET}")
@@ -157,7 +160,11 @@ def emit(command, note=None, cwd=None):
         print(f"  {DIM}{note}{RESET}")
     copy_to_clipboard(command)
     if confirm_run():
-        run_command(command, cwd=cwd)
+        returncode = run_command(command, cwd=cwd)
+        if returncode == 0 and after:
+            after()
+        return returncode
+    return None
 
 
 def load_config():
@@ -172,7 +179,9 @@ def load_config():
 
 
 CONFIG = load_config()
-WORK_DIR = CONFIG.get("work_dir", "")
+LEGACY_WORK_DIR = CONFIG.get("work_dir", "")
+HANDSHAKES_DIR = CONFIG.get("handshakes_dir") or LEGACY_WORK_DIR
+WORDLISTS_DIR = CONFIG.get("wordlists_dir") or LEGACY_WORK_DIR
 SYSTEM_DIR = CONFIG.get("system_dir", "")
 HASHCAT_EXE = CONFIG.get("hashcat_exe", "")
 RULES_DIR = CONFIG.get("rules_dir") or (os.path.join(os.path.dirname(HASHCAT_EXE), "rules") if HASHCAT_EXE else "")
@@ -186,8 +195,16 @@ def save_config():
         print(f"  {RED}Could not save config: {error}{RESET}")
 
 
+def forget_legacy_work_dir():
+    if CONFIG.get("handshakes_dir") and CONFIG.get("wordlists_dir"):
+        CONFIG.pop("work_dir", None)
+
+
 def needs_setup():
-    return not CONFIG.get("work_dir") or not CONFIG.get("system_dir") or "hashcat_exe" not in CONFIG
+    return (not (CONFIG.get("handshakes_dir") or CONFIG.get("work_dir"))
+            or not (CONFIG.get("wordlists_dir") or CONFIG.get("work_dir"))
+            or not CONFIG.get("system_dir")
+            or "hashcat_exe" not in CONFIG)
 
 
 def ensure_dir(path):
@@ -232,7 +249,7 @@ def detect_hashcat():
 
 
 def first_run_setup():
-    global WORK_DIR, SYSTEM_DIR, HASHCAT_EXE, RULES_DIR
+    global HANDSHAKES_DIR, WORDLISTS_DIR, SYSTEM_DIR, HASHCAT_EXE, RULES_DIR
     clear_screen()
     line = "-" * 68
     print(f"{CYAN}{BOLD}  +{line}+{RESET}")
@@ -241,7 +258,8 @@ def first_run_setup():
     print(f"  {DIM}Answer these once. They are saved in {CONFIG_FILE}{RESET}")
     print(f"  {DIM}Use absolute paths, or press Enter to accept a default.{RESET}")
 
-    work = prompt_path("Folder for handshakes and wordlists", os.path.join(PME_DIR, "files"))
+    handshakes = prompt_path("Folder for .hc22000 handshakes", os.path.join(PME_DIR, "handshakes"))
+    wordlists = prompt_path("Folder for wordlist .txt/.dic files", os.path.join(PME_DIR, "wordlists"))
     system = prompt_path("Folder for pi system files like config.toml", os.path.join(PME_DIR, "system"))
     detected = detect_hashcat()
     if detected:
@@ -250,32 +268,52 @@ def first_run_setup():
     default_rules = os.path.join(os.path.dirname(exe), "rules") if exe else os.path.join(PME_DIR, "rules")
     rules = prompt_path("Folder for hashcat .rule files (Enter to use default)", default_rules, allow_empty=True)
 
-    WORK_DIR = work
+    HANDSHAKES_DIR = handshakes
+    WORDLISTS_DIR = wordlists
     SYSTEM_DIR = system
     HASHCAT_EXE = exe
     RULES_DIR = rules
-    CONFIG.update({"work_dir": WORK_DIR, "system_dir": SYSTEM_DIR,
-                   "hashcat_exe": HASHCAT_EXE, "rules_dir": RULES_DIR})
+    CONFIG.update({"handshakes_dir": HANDSHAKES_DIR, "wordlists_dir": WORDLISTS_DIR,
+                   "system_dir": SYSTEM_DIR, "hashcat_exe": HASHCAT_EXE,
+                   "rules_dir": RULES_DIR})
+    forget_legacy_work_dir()
     save_config()
-    ensure_dir(WORK_DIR)
+    ensure_dir(HANDSHAKES_DIR)
+    ensure_dir(WORDLISTS_DIR)
     ensure_dir(SYSTEM_DIR)
     ensure_dir(RULES_DIR)
     print()
     print(f"  {GREEN}Setup saved.{RESET} Change it later with Hashcat -> Settings.")
 
 
-def change_work_dir():
-    global WORK_DIR
+def change_handshakes_dir():
+    global HANDSHAKES_DIR
     print()
-    print(f"  {CYAN}Current work folder{RESET}: {WORK_DIR or 'not set'}")
-    new = prompt_path("New folder for handshakes and wordlists (Enter to keep current)", WORK_DIR, allow_empty=True)
-    if not new or new == WORK_DIR:
+    print(f"  {CYAN}Current handshakes folder{RESET}: {HANDSHAKES_DIR or 'not set'}")
+    new = prompt_path("New folder for .hc22000 handshakes (Enter to keep current)", HANDSHAKES_DIR, allow_empty=True)
+    if not new or new == HANDSHAKES_DIR:
         return
-    WORK_DIR = new
-    CONFIG["work_dir"] = WORK_DIR
+    HANDSHAKES_DIR = new
+    CONFIG["handshakes_dir"] = HANDSHAKES_DIR
+    forget_legacy_work_dir()
     save_config()
-    ensure_dir(WORK_DIR)
-    print(f"  {GREEN}Work folder set to{RESET}: {WORK_DIR}")
+    ensure_dir(HANDSHAKES_DIR)
+    print(f"  {GREEN}Handshakes folder set to{RESET}: {HANDSHAKES_DIR}")
+
+
+def change_wordlists_dir():
+    global WORDLISTS_DIR
+    print()
+    print(f"  {CYAN}Current wordlists folder{RESET}: {WORDLISTS_DIR or 'not set'}")
+    new = prompt_path("New folder for wordlist .txt/.dic files (Enter to keep current)", WORDLISTS_DIR, allow_empty=True)
+    if not new or new == WORDLISTS_DIR:
+        return
+    WORDLISTS_DIR = new
+    CONFIG["wordlists_dir"] = WORDLISTS_DIR
+    forget_legacy_work_dir()
+    save_config()
+    ensure_dir(WORDLISTS_DIR)
+    print(f"  {GREEN}Wordlists folder set to{RESET}: {WORDLISTS_DIR}")
 
 
 def change_system_dir():
@@ -322,22 +360,25 @@ def change_rules_dir():
 def settings_menu():
     while True:
         draw_menu("SETTINGS", [
-            ("1", "Work folder", "Handshakes and wordlists"),
-            ("2", "System folder", "Pi files like config.toml"),
-            ("3", "hashcat.exe", "Path to the hashcat binary"),
-            ("4", "Rules folder", "Folder for .rule files"),
+            ("1", "Handshakes folder", "Where .hc22000 files are saved"),
+            ("2", "Wordlists folder", "Where .txt/.dic wordlists are read"),
+            ("3", "System folder", "Pi files like config.toml"),
+            ("4", "hashcat.exe", "Path to the hashcat binary"),
+            ("5", "Rules folder", "Folder for .rule files"),
             ("b", "Back", "Return to Hashcat"),
         ])
         choice = ask("  Select: ").lower()
         if choice == "b":
             return
         if choice == "1":
-            change_work_dir()
+            change_handshakes_dir()
         elif choice == "2":
-            change_system_dir()
+            change_wordlists_dir()
         elif choice == "3":
-            change_hashcat_exe()
+            change_system_dir()
         elif choice == "4":
+            change_hashcat_exe()
+        elif choice == "5":
             change_rules_dir()
         else:
             print(f"  {YELLOW}Invalid selection.{RESET}")
@@ -346,7 +387,8 @@ def settings_menu():
 
 def pick_many(paths, label):
     if not paths:
-        print(f"  {YELLOW}No {label} files found in {WORK_DIR or 'the work folder'}.{RESET}")
+        folder = HANDSHAKES_DIR if label == "handshake" else WORDLISTS_DIR
+        print(f"  {YELLOW}No {label} files found in {folder or 'the configured folder'}.{RESET}")
         if label == "handshake":
             print(f"  {DIM}Use Pwnagotchi -> SCP -> handshakes to pull them.{RESET}")
         return None
@@ -408,7 +450,7 @@ def build_hashcat_command():
         print(f"  {YELLOW}hashcat.exe not found: {HASHCAT_EXE}{RESET}")
         return False
 
-    hashes = pick_many(files_in(WORK_DIR, {".hc22000"}), "handshake")
+    hashes = pick_many(files_in(HANDSHAKES_DIR, {".hc22000"}), "handshake")
     if not hashes:
         return False
     wordlists = pick_many(local_wordlists(), "wordlist")
@@ -442,9 +484,9 @@ def show_cracked_passwords():
     if not os.path.isfile(HASHCAT_EXE):
         print(f"  {YELLOW}hashcat.exe not found: {HASHCAT_EXE}{RESET}")
         return False
-    hashes = files_in(WORK_DIR, {".hc22000"})
+    hashes = files_in(HANDSHAKES_DIR, {".hc22000"})
     if not hashes:
-        print(f"  {YELLOW}No .hc22000 files found in {WORK_DIR or 'the work folder'}.{RESET}")
+        print(f"  {YELLOW}No .hc22000 files found in {HANDSHAKES_DIR or 'the handshakes folder'}.{RESET}")
         return False
     write_lines(SHOW_LIST_FILE, hashes)
     command = (f'for /f "usebackq delims=" %H in ({quote(SHOW_LIST_FILE)}) '
@@ -493,18 +535,57 @@ def hashcat_menu():
 
 def pi_convert_command(path=None):
     if path:
-        return (f"cd {PWN_HANDSHAKES_DIR} && f=\"\"{path}\"\" && "
+        return (f"cd {PWN_HANDSHAKES_DIR} && command -v hcxpcapngtool >/dev/null && "
+                f"tmp={PWN_CONVERT_DIR} && rm -rf \"\"$tmp\"\" && mkdir -p \"\"$tmp\"\" && "
+                f"f=\"\"{path}\"\" && [ -f \"\"$f\"\" ] && "
                 "out=\"\"$(basename \"\"$f\"\")\"\" && out=\"\"${out%.*}.hc22000\"\" && "
-                "rm -f -- \"\"$out\"\" && hcxpcapngtool -o \"\"$out\"\" \"\"$f\"\" || true")
-    return (f"cd {PWN_HANDSHAKES_DIR} && find . -type f "
+                "hcxpcapngtool -o \"\"$tmp/$out\"\" \"\"$f\"\" && "
+                "test -f \"\"$tmp/$out\"\"")
+    return (f"cd {PWN_HANDSHAKES_DIR} && command -v hcxpcapngtool >/dev/null && "
+            f"tmp={PWN_CONVERT_DIR} && rm -rf \"\"$tmp\"\" && mkdir -p \"\"$tmp\"\" && "
+            "find . -type f "
             "\\( -iname '*.pcap' -o -iname '*.pcapng' -o -iname '*.cap' \\) "
-            "-exec sh -c 'f=\"\"$1\"\"; out=\"\"$(basename \"\"$f\"\")\"\"; "
-            "out=\"\"${out%.*}.hc22000\"\"; rm -f -- \"\"$out\"\"; "
-            "hcxpcapngtool -o \"\"$out\"\" \"\"$f\"\" || true' sh {} \\;")
+            "-exec sh -c 'tmp=\"\"$1\"\"; shift; for f in \"\"$@\"\"; do "
+            "out=\"\"$(basename \"\"$f\"\")\"\"; out=\"\"${out%.*}.hc22000\"\"; "
+            "hcxpcapngtool -o \"\"$tmp/$out\"\" \"\"$f\"\" || exit 1; done' "
+            "sh \"\"$tmp\"\" {} + && "
+            "find \"\"$tmp\"\" -maxdepth 1 -type f -name '*.hc22000' -print -quit | grep -q .")
 
 
 def pi_hc22000_cleanup_command():
-    return f"cd {PWN_HANDSHAKES_DIR} && find . -type f -iname '*.hc22000' -delete"
+    return f"rm -rf {PWN_CONVERT_DIR}"
+
+
+def scp_keep_existing_command(remote):
+    return f"scp {SCP_FLAGS} {remote} {quote(HANDSHAKES_DIR)}"
+
+
+def snapshot_handshake_files():
+    snapshot = {}
+    try:
+        for name in os.listdir(HANDSHAKES_DIR):
+            path = os.path.join(HANDSHAKES_DIR, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as source:
+                    snapshot[name] = source.read()
+    except OSError as error:
+        print(f"  {YELLOW}Could not snapshot existing handshakes: {error}{RESET}")
+    return snapshot
+
+
+def restore_handshake_snapshot(snapshot):
+    if not snapshot:
+        return True
+    try:
+        for name, data in snapshot.items():
+            path = os.path.join(HANDSHAKES_DIR, name)
+            with open(path, "wb") as output:
+                output.write(data)
+    except OSError as error:
+        print(f"  {RED}Could not restore existing handshakes: {error}{RESET}")
+        return False
+    print(f"  {GREEN}Kept {len(snapshot)} existing file(s).{RESET}")
+    return True
 
 
 def handshake_pull_menu():
@@ -544,29 +625,32 @@ def handshake_pull_menu():
             print(f"  {YELLOW}Invalid selection.{RESET}")
             pause_for_menu()
             continue
-        if not WORK_DIR:
-            print(f"  {YELLOW}Work folder is not set. Use Hashcat -> Settings.{RESET}")
+        if not HANDSHAKES_DIR:
+            print(f"  {YELLOW}Handshakes folder is not set. Use Hashcat -> Settings.{RESET}")
             pause_for_menu()
             continue
 
+        snapshot = snapshot_handshake_files()
         if ask_convert_on_pi():
             convert_cmd = pi_convert_command(path if choice == "1" else None)
-            transfer = (f"scp {SCP_FLAGS} "
-                        f"{PWN_TARGET}:{PWN_HANDSHAKES_DIR}/*.hc22000 {quote(WORK_DIR)}")
+            transfer = scp_keep_existing_command(
+                f"{PWN_TARGET}:{PWN_CONVERT_DIR}/*.hc22000")
             cleanup_cmd = pi_hc22000_cleanup_command()
             if choice == "1":
-                note = (f"Converts {path} on the pi, copies its .hc22000 here, "
-                        "then deletes .hc22000 files on the pi.")
+                note = (f"Converts {path} on the pi into {PWN_CONVERT_DIR}, copies its .hc22000 "
+                        f"to {HANDSHAKES_DIR}, then deletes that temp folder on the pi. "
+                        "PME keeps existing same-name files.")
             else:
-                note = ("Converts each capture on the pi to its own .hc22000, "
-                        "copies them all here, then deletes .hc22000 files on the pi.")
+                note = (f"Converts each capture on the pi into {PWN_CONVERT_DIR}, copies them to "
+                        f"{HANDSHAKES_DIR}, then deletes that temp folder on the pi. "
+                        "PME keeps existing same-name files.")
             command = (f'ssh {PWN_TARGET} "{convert_cmd}" && {transfer} && '
                        f'ssh {PWN_TARGET} "{cleanup_cmd}"')
         else:
-            command = f"scp {SCP_FLAGS} {remote} {quote(WORK_DIR)}"
-            note = f"Saves to {WORK_DIR}"
+            command = scp_keep_existing_command(remote)
+            note = f"Copies to {HANDSHAKES_DIR}; PME keeps existing same-name files"
 
-        emit(command, note)
+        emit(command, note, after=lambda: restore_handshake_snapshot(snapshot))
         pause_for_menu()
         continue
 
@@ -600,8 +684,8 @@ def scp_menu():
 def pwnagotchi_menu():
     while True:
         draw_menu("Pwnagotchi", [
-            ("1", "SSH", "Connect to pi@10.0.0.2"),
-            ("2", "SCP", "Copy config.toml to system folder or handshakes to work folder"),
+            ("1", "SSH", "Connect to pi@10.12.194.1"),
+            ("2", "SCP", "Copy config.toml to system folder or handshakes to handshakes folder"),
             ("b", "Back", "Return to the main menu"),
         ])
         choice = ask("  Select: ").lower()
@@ -619,7 +703,7 @@ def pwnagotchi_menu():
 
 
 def banner():
-    hashes = files_in(WORK_DIR, {".hc22000"})
+    hashes = files_in(HANDSHAKES_DIR, {".hc22000"})
     words = local_wordlists()
     rules = local_rulesets()
     rules_path = rules_dir()
@@ -627,7 +711,8 @@ def banner():
     print(f"{CYAN}{BOLD}  +{line}+{RESET}")
     print(f"{CYAN}{BOLD}  |{'PWNAGOTCHI MADE EASY':^68}|{RESET}")
     print(f"{CYAN}{BOLD}  +{line}+{RESET}")
-    print(f"  {CYAN}Files {RESET}: {WORK_DIR or 'not set'}")
+    print(f"  {CYAN}Handshakes{RESET}: {HANDSHAKES_DIR or 'not set'}")
+    print(f"  {CYAN}Wordlists {RESET}: {WORDLISTS_DIR or 'not set'}")
     print(f"  {CYAN}System{RESET}: {SYSTEM_DIR or 'not set'}")
     print(f"  {CYAN}hashcat{RESET}: {HASHCAT_EXE or 'not set'}")
     print(f"  {CYAN}Rules {RESET}: {rules_path or 'not set'}")
@@ -635,14 +720,16 @@ def banner():
           f"{GREEN}{len(words)}{RESET} wordlist(s), {GREEN}{len(rules)}{RESET} rule(s)")
     rule()
     print(f"  {DIM}PME copies commands, then asks before running them.{RESET}")
-    if not WORK_DIR or not os.path.isdir(WORK_DIR):
-        print(f"  {YELLOW}Work folder not found. Use Hashcat -> Settings.{RESET}")
+    if not HANDSHAKES_DIR or not os.path.isdir(HANDSHAKES_DIR):
+        print(f"  {YELLOW}Handshakes folder not found. Use Hashcat -> Settings.{RESET}")
+    if not WORDLISTS_DIR or not os.path.isdir(WORDLISTS_DIR):
+        print(f"  {YELLOW}Wordlists folder not found. Use Hashcat -> Settings.{RESET}")
     if not SYSTEM_DIR or not os.path.isdir(SYSTEM_DIR):
         print(f"  {YELLOW}System folder not found. Use Hashcat -> Settings.{RESET}")
     if not hashes:
-        print(f"  {YELLOW}No .hc22000 files in the work folder.{RESET}")
+        print(f"  {YELLOW}No .hc22000 files in the handshakes folder.{RESET}")
     if not words:
-        print(f"  {YELLOW}No wordlist .txt files in the work folder.{RESET}")
+        print(f"  {YELLOW}No wordlist .txt files in the wordlists folder.{RESET}")
     if HASHCAT_EXE and not rules:
         print(f"  {YELLOW}No .rule files in the hashcat rules folder.{RESET}")
     if not HASHCAT_EXE:

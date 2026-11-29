@@ -4,7 +4,7 @@ PME builds, copies, and runs hashcat/pwnagotchi commands on Windows after you co
 
 ## Requirements
 
-- Python 3, hashcat, OpenSSH, a pwnagotchi at `pi@10.0.0.2`, and `hcxtools` installed on the pi for conversion
+- Python 3, hashcat, OpenSSH, a pwnagotchi at `pi@10.12.194.1`, and `hcxtools` installed on the pi for conversion
 - If yours differs, edit `PWN_TARGET`, `PWN_HANDSHAKES_DIR`, and `PWN_CONFIG_FILE` in `pme.py`.
 
 ## First run
@@ -13,24 +13,27 @@ PME builds, copies, and runs hashcat/pwnagotchi commands on Windows after you co
 python pme.py
 ```
 
-It asks four times and saves to `pme_config.json`:
+It asks five times and saves to `pme_config.json`:
 
-- **Work folder**: `.hc22000` handshakes and wordlists
+- **Handshakes folder**: `.hc22000` files from the pi and for cracking
+- **Wordlists folder**: `.txt`/`.dic` wordlists for cracking
 - **System folder**: `config.toml` from the pi
 - **hashcat.exe path**: full path to the binary
 - **Rules folder**: where PME looks for `.rule` files; defaults to `rules` beside hashcat.exe
 
-Change them later with **Hashcat -> Settings**.
+Change them later with **Hashcat -> Settings**. Existing configs using one work folder still work; both folders fall back to that old folder until you set them separately.
 
 ## Menus
 
 - **Hashcat -> Build**: pick `.hc22000` files (`1,3` or `a`), pick wordlists, optionally pick one `.rule` ruleset, then build one cmd.exe command.
-- **Hashcat -> Show cracked**: runs hashcat `--show` over every `.hc22000` file in the work folder, grouped by handshake file, showing the network (ESSID) and any cracked password from the potfile.
-- **Hashcat -> Settings**: change saved folders, hashcat path, and rules folder.
-- **Pwnagotchi -> SSH**: runs `ssh pi@10.0.0.2`.
-- **Pwnagotchi -> SCP -> handshakes**: copy a specific file or all files from `~/handshakes`; answer yes to convert each `.pcap`/`.pcapng`/`.cap` on the pi to its own `.hc22000`, keeping the original basename and replacing only the extension, copy them all here in one SCP transfer, then delete only `.hc22000` files on the pi. `Install tools` runs `apt-get install -y hcxtools` there.
+- **Hashcat -> Show cracked**: runs hashcat `--show` over every `.hc22000` file in the handshakes folder, grouped by handshake file, showing the network (ESSID) and any cracked password from the potfile.
+- **Hashcat -> Settings**: change the handshakes folder, wordlists folder, system folder, hashcat path, and rules folder separately.
+- **Pwnagotchi -> SSH**: runs `ssh pi@10.12.194.1`.
+- **Pwnagotchi -> SCP -> handshakes**: copy a specific file or all files from `~/handshakes` directly into the handshakes folder; answer yes to convert each `.pcap`/`.pcapng`/`.cap` on the pi into its own `.hc22000` in `/tmp/pme_hc22000`, keeping the original basename and replacing only the extension, then copy from there and delete that temp folder on the pi so `~/handshakes` is never modified.
+ PME remembers existing same-name files and restores them after the copy so they stay unchanged.
+ `Install tools` runs `apt-get install -y hcxtools` there.
 
-Every command is copied to the clipboard, then PME asks `Confirm run command? [y/N]`. Enter after a command returns to the same submenu. `[b]` goes up one level.
+Every command is copied to the clipboard, then PME asks `Confirm run command? [y/N]`. PME runs commands in `cmd.exe`; if you paste one manually, use `cmd.exe`, not PowerShell. Enter after a command returns to the same submenu. `[b]` goes up one level.
 
 ## Rulesets
 
