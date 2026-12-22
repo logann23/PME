@@ -453,6 +453,7 @@ def ensure_show_outfiles_writable():
     try:
         os.makedirs(outfiles, exist_ok=True)
         os.chmod(outfiles, 0o777)
+        subprocess.run(["attrib", "-r", outfiles], capture_output=True)
         return True
     except OSError:
         return False
@@ -531,7 +532,7 @@ def build_hashcat_command():
     write_lines(HASH_LIST_FILE, hashes)
     write_lines(WORD_LIST_FILE, wordlists)
 
-    parts = [quote(HASHCAT_EXE), "-m", HASH_MODE, "-a", ATTACK_MODE]
+    parts = [quote(HASHCAT_EXE), "-m", HASH_MODE, "-a", ATTACK_MODE, "-O", "-w", "4"]
     parts.extend(SAFE_FLAGS.split())
     if rule:
         parts.extend(["-r", quote(rule)])
@@ -560,8 +561,10 @@ def show_cracked_passwords():
         return False
     write_lines(SHOW_LIST_FILE, hashes)
     ensure_show_outfiles_writable()
+    outfiles = os.path.join(os.path.dirname(HASHCAT_EXE), "show.outfiles")
     command = (f'for /f "usebackq delims=" %H in ({quote(SHOW_LIST_FILE)}) '
-               f'do @echo === %H === && {quote(HASHCAT_EXE)} -m {HASH_MODE} --show "%H"')
+               f'do @echo === %H === & attrib -r {quote(outfiles)} >nul 2>&1 & '
+               f'{quote(HASHCAT_EXE)} -m {HASH_MODE} --show "%H"')
     note = ("Runs in cmd.exe. Shows each handshake file, its network (ESSID), "
             "and any cracked password from the potfile.")
     potfile = potfile_path()

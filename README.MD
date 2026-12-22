@@ -25,7 +25,7 @@ Change them later with **Hashcat -> Settings**. Existing configs using one work 
 
 ## Menus
 
-- **Hashcat -> Build**: pick `.hc22000` files (`1,3` or `a`); handshakes whose hash lines are all already in the potfile are skipped, then pick wordlists, optionally pick one `.rule` ruleset, and build one cmd.exe command.
+- **Hashcat -> Build**: pick `.hc22000` files (`1,3` or `a`); handshakes whose hash lines are all already in the potfile are skipped, then pick wordlists, optionally pick one `.rule` ruleset, and build one cmd.exe command using optimized kernels (`-O`) and workload profile `-w 4`.
 - **Hashcat -> Show cracked**: runs hashcat `--show` over every `.hc22000` file in the handshakes folder, grouped by handshake file, showing the network (ESSID) and any cracked password from the potfile.
 - **Hashcat -> Settings**: change the handshakes folder, wordlists folder, system folder, hashcat path, and rules folder separately.
 - **Pwnagotchi -> SSH**: runs `ssh pi@10.12.194.1`.
